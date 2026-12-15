@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cartão de Natal Wonder Squad</title>
+<style>
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#1b2a22; font-family:system-ui,sans-serif; }
+  body { display:flex; align-items:center; justify-content:center; padding:12px; }
+  .card { position:relative; width:min(100%, calc((100vh - 24px) * 1.7778)); aspect-ratio:16/9; line-height:0;
+          border-radius:8px; overflow:hidden; box-shadow:0 10px 40px #0008; background:#fff; }
+  .card img { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  #msg { opacity:0; pointer-events:none; transition:opacity .35s ease; cursor:pointer; }
+  .card.open #msg { opacity:1; pointer-events:auto; }
+
+  #neve { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  #fx { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; transition:opacity .25s; }
+  .card.open #fx { opacity:0; }
+  svg { position:absolute; inset:0; width:100%; height:100%; transition:opacity .2s; }
+  .card.open svg { opacity:0; pointer-events:none; }
+
+  /* Presente: contorno no formato do presente + brilho ao passar o mouse */
+  .gift { fill:rgba(255,215,106,0); stroke:rgba(255,226,140,0); stroke-width:7; stroke-linejoin:round; cursor:pointer;
+          transition:fill .2s, stroke .2s, filter .2s; outline:none; }
+  .gift:hover, .gift:focus-visible {
+    fill:rgba(255,235,160,.14); stroke:#fff0a8;
+    filter:drop-shadow(0 0 6px #ffd76a) drop-shadow(0 0 16px #ffc83d);
+    animation:glow 1.4s ease-in-out infinite;
+  }
+  @keyframes glow { 50% { filter:drop-shadow(0 0 10px #fff2b8) drop-shadow(0 0 26px #ffc83d); } }
+  /* Botão de música */
+  #musica { position:absolute; top:10px; left:10px; z-index:5; width:30px; height:30px; border-radius:50%; cursor:pointer; padding:0;
+            border:1.5px solid #d8b25a; background:rgba(255,250,235,.92); color:#2f6b4a; display:grid; place-items:center;
+            box-shadow:0 2px 10px #0004; transition:transform .2s, background .2s; }
+  #musica:hover, #musica:focus-visible { transform:scale(1.08); background:#fffdf3; outline:none; box-shadow:0 0 0 3px #ffe08a88, 0 2px 12px #0005; }
+  #musica svg { position:static; width:16px; height:16px; }
+  #musica .off { display:none; }
+  #musica[aria-pressed="false"] .on { display:none; }
+  #musica[aria-pressed="false"] .off { display:block; }
+  #musica.dica::after { content:""; position:absolute; inset:-4px; border-radius:50%; border:1.5px solid #d8b25a; animation:dica 1.8s ease-out infinite; }
+  @keyframes dica { from { transform:scale(.85); opacity:.9; } to { transform:scale(1.35); opacity:0; } }
+  body.debug .gift { stroke:red; fill:#ff000030; }
+</style>
+</head>
+<body>
+<main class="card" id="card">
+  <img id="main" src="assets/pagina-1.jpg" alt="Cartão de Natal Wonder Squad: clique nos presentinhos abaixo da árvore">
+  <img id="msg" alt="" title="Clique para voltar">
+  <canvas id="fx"></canvas>
+  <svg id="gifts" viewBox="0 0 1920 1080" preserveAspectRatio="none"></svg>
+  <canvas id="neve"></canvas>
+  <button id="musica" type="button" class="dica" aria-pressed="false" aria-label="Ligar música" title="Música">
+    <svg class="on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3" fill="currentColor"/><circle cx="17" cy="16" r="3" fill="currentColor"/></svg>
+    <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3" fill="currentColor"/><circle cx="17" cy="16" r="3" fill="currentColor"/><path d="M3 3l18 18" stroke="#c8202f"/></svg>
+  </button>
+</main>
+
+<script>
+/* Imagens: assets/pagina-1.jpg = principal; pagina-2..9.jpg = mensagens.
+   pts = contorno do presente em pixels da imagem principal (1920x1080).
+   Abra a página com ?debug para ver os contornos. A ordem abaixo é a ordem de empilhamento
+   (de trás para frente), não a ordem das pessoas. */
+const P = s => s.trim().split(/\s+/).map(Number).reduce((a,v,i)=>(i%2? a[a.length-1].push(v): a.push([v]),a),[]);
+const px = (X,Y) => [40 + X/2, 820 + Y/2];            // converte coordenadas da grade de apoio
+const poly = arr => arr.map(([X,Y]) => px(X,Y).join(",")).join(" ");
+
+const PRESENTES = [
+  { nome:"Mauri", img:"assets/pagina-3.jpg", pts:[[285,185],[360,95],[400,65],[450,100],[490,85],[555,85],[585,170],[610,225],[605,275],[560,300],[440,290],[400,300],[380,360],[340,320],[330,270],[285,225]] },
+  { nome:"Gus",   img:"assets/pagina-6.jpg", pts:[[895,160],[930,90],[950,50],[1000,50],[1030,110],[1080,70],[1130,50],[1155,90],[1185,125],[1185,250],[1180,290],[1120,300],[1000,340],[980,300],[930,270],[900,200]] },
+  { nome:"Bre",   img:"assets/pagina-8.jpg", pts:[[1170,225],[1215,185],[1230,155],[1280,160],[1330,200],[1380,150],[1420,190],[1440,220],[1460,250],[1380,270],[1340,300],[1340,370],[1300,440],[1235,460],[1230,380],[1195,320]] },
+  { nome:"Gui",   img:"assets/pagina-5.jpg", pts:[[665,300],[720,250],[750,205],[800,215],[850,245],[890,215],[930,250],[980,265],[975,340],[940,380],[930,420],[900,520],[700,520],[690,470],[665,320]] },
+  { nome:"Helo",  img:"assets/pagina-4.jpg", pts:[[380,370],[400,310],[430,285],[470,265],[530,275],[590,290],[660,275],[670,300],[720,360],[690,430],[690,500],[640,520],[400,520],[380,440]] },
+  { nome:"Sté",   img:"assets/pagina-2.jpg", pts:[[80,340],[120,285],[150,250],[210,255],[270,255],[310,265],[345,300],[375,320],[375,420],[350,520],[90,520],[80,420]] },
+  { nome:"Gui F", img:"assets/pagina-7.jpg", pts:[[935,380],[980,300],[1060,300],[1100,270],[1150,270],[1195,330],[1215,370],[1235,380],[1235,520],[935,520]] },
+  { nome:"Jé",    img:"assets/pagina-9.jpg", pts:[[1330,400],[1360,350],[1400,300],[1420,270],[1470,285],[1530,290],[1570,300],[1565,330],[1605,360],[1600,520],[1340,520],[1335,430]] },
+];
+
+const $ = id => document.getElementById(id);
+const card = $("card"), msg = $("msg"), svg = $("gifts");
+if (location.search.includes("debug")) document.body.classList.add("debug");
+
+PRESENTES.forEach(p => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+  el.setAttribute("points", poly(p.pts));
+  el.setAttribute("class", "gift");
+  el.setAttribute("tabindex", "0");
+  el.setAttribute("role", "button");
+  el.setAttribute("aria-label", "Abrir mensagem de " + p.nome);
+  el.addEventListener("click", () => abrir(p));
+  el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); abrir(p); } });
+  svg.appendChild(el);
+  new Image().src = p.img; // pré-carrega
+});
+
+function abrir(p) { msg.src = p.img; msg.alt = "Mensagem de " + p.nome; card.classList.add("open"); }
+function fechar() { card.classList.remove("open"); }
+
+msg.addEventListener("click", fechar);              // clicar de novo fecha o presente e volta ao início
+document.addEventListener("keydown", e => { if (e.key === "Escape") fechar(); });
+
+/* ===== EFEITOS: luzes da árvore (alternadas) + partículas de luz ao redor dos presentes ===== */
+const LUZES = [[499,251],[477,259],[442,272],[515,308],[433,328],[463,334],[434,402],[530,418],[484,419],[368,482],[563,485],[388,505],[539,511],[423,523],[507,530],[467,536],[600,554],[576,574],[538,587],[344,662],[607,664],[587,674],[554,677],[368,685],[507,704],[423,709],[465,714],[451,825],[287,827],[668,828],[655,845],[316,857],[489,858]];
+const GRUPOS = 3;            // as luzes acendem em 3 grupos, um após o outro
+const CICLO  = 2.4;          // segundos por ciclo completo
+const MAX_PARTICULAS = 90;
+const CORES = ["240,190,70","226,163,48","250,208,96"];  // dourados da paleta do cartão
+
+const cv = $("fx"), ctx = cv.getContext("2d");
+const reduzido = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let esc = 1;
+function ajustar() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), w = card.clientWidth;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(w * 9 / 16 * dpr); esc = cv.width / 1920;
+}
+new ResizeObserver(ajustar).observe(card); ajustar();
+
+/* Contorno externo: amostra a borda de cada presente e descarta pontos cobertos por outro presente */
+const POLIS = PRESENTES.map(p => p.pts.map(([X,Y]) => px(X,Y)));
+function dentro(pt, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi,yi] = poly[i], [xj,yj] = poly[j];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+const BORDA = [];
+POLIS.forEach((poly, k) => {
+  let area = 0;
+  poly.forEach((a, i) => { const b = poly[(i+1) % poly.length]; area += a[0]*b[1] - b[0]*a[1]; });
+  const sinal = area > 0 ? 1 : -1;
+  poly.forEach((a, i) => {
+    const b = poly[(i+1) % poly.length], dx = b[0]-a[0], dy = b[1]-a[1], len = Math.hypot(dx, dy);
+    const nx = sinal * dy / len, ny = -sinal * dx / len;
+    for (let d = 0; d < len; d += 5) {
+      const x = a[0] + dx*d/len, y = a[1] + dy*d/len;
+      const fora = [x + nx*4, y + ny*4];
+      if (x > 1900 || y > 1074) continue;                       // não solta partículas pela borda inferior do cartão
+      if (POLIS.some((o, m) => m !== k && dentro(fora, o))) continue;
+      BORDA.push({ x, y, nx, ny });
+    }
+  });
+});
+
+/* Trilhas de partículas de luz (vermelho + verde) percorrendo o contorno externo de cada presente.
+   Cada presente é "recortado" pelos que estão na frente, então só a borda externa do conjunto acende. */
+const VEL = 85, CAUDA = 54, PASSO = 3.4, INTENSIDADE = .5;
+/* VEL = px/s; CAUDA = nº de pontos da cauda; PASSO = distância entre eles (px); INTENSIDADE = opacidade geral das trilhas (0 a 1) */
+const COR_V = "216,51,58", COR_G = "47,145,88";
+function sprite(cor) {                                  // brilho pré-renderizado: miolo quente + cor
+  const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d");
+  const g = x.createRadialGradient(32,32,0,32,32,32);
+  g.addColorStop(0, "rgba(255,246,225,.75)"); g.addColorStop(.18, `rgba(${cor},.8)`);
+  g.addColorStop(.5, `rgba(${cor},.22)`);  g.addColorStop(1, `rgba(${cor},0)`);
+  x.fillStyle = g; x.fillRect(0,0,64,64); return c;
+}
+const SPR = { [COR_V]: sprite(COR_V), [COR_G]: sprite(COR_G) };
+const TRILHAS = POLIS.map((poly, k) => {
+  const pts = [];
+  poly.forEach((a, i) => {
+    const b = poly[(i+1) % poly.length], dx = b[0]-a[0], dy = b[1]-a[1], len = Math.hypot(dx, dy);
+    for (let d = 0; d < len; d += 2) {
+      const x = a[0] + dx*d/len, y = a[1] + dy*d/len;
+      const vis = x < 1910 && y < 1072 && !POLIS.some((o, m) => m > k && dentro([x, y], o));
+      pts.push({ x, y, vis, nx: dy/len, ny: -dx/len });
+    }
+  });
+  const n = pts.length, ini = Math.random() * n;
+  return { pts, cabecas: [{ pos: ini, cor: COR_V }, { pos: (ini + n/2) % n, cor: COR_G }] };
+});
+const faiscas = [];
+function desenhaTrilhas(t, dt) {
+  TRILHAS.forEach((tr, k) => {
+    const n = tr.pts.length;
+    tr.cabecas.forEach((h, hi) => {
+      h.pos = (h.pos + VEL * dt / 2) % n;
+      const spr = SPR[h.cor];
+      for (let i = 0; i < CAUDA; i++) {
+        const q = tr.pts[((Math.round(h.pos - i * PASSO / 2) % n) + n) % n];
+        if (!q.vis) continue;
+        const f = 1 - i / CAUDA, pisca = .88 + .12 * Math.sin(t * 3 + i * .6 + k * 2 + hi);
+        const tam = 4 + 8 * Math.pow(f, 1.2), alfa = Math.pow(f, 1.6) * pisca * INTENSIDADE;
+        const ox = Math.sin(i * 12.9 + k) * 2.2 * (1 - f), oy = Math.cos(i * 7.3 + k) * 2.2 * (1 - f);   // leve dispersão na cauda
+        ctx.globalAlpha = Math.min(1, alfa);
+        ctx.drawImage(spr, q.x + ox - tam, q.y + oy - tam, tam * 2, tam * 2);
+      }
+      const c = tr.pts[Math.round(h.pos) % n];
+      if (c.vis && faiscas.length < 170 && Math.random() < dt * 7)
+        faiscas.push({ x: c.x, y: c.y, vx: c.nx * (4 + Math.random() * 10) + (Math.random() - .5) * 6, vy: c.ny * (6 + Math.random() * 18) - (5 + Math.random() * 10),
+                       t: 0, vida: .7 + Math.random() * .8, r: 1.8 + Math.random() * 2, spr });
+    });
+  });
+  for (let i = faiscas.length - 1; i >= 0; i--) {      // faíscas soltas pelas cabeças
+    const p = faiscas[i]; p.t += dt;
+    if (p.t >= p.vida) { faiscas.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    const a = Math.sin(Math.PI * p.t / p.vida) * .45 * INTENSIDADE * 2 * (.8 + .2 * Math.sin(t * 5 + i));
+    ctx.globalAlpha = Math.max(0, a); ctx.drawImage(p.spr, p.x - p.r * 2, p.y - p.r * 2, p.r * 4, p.r * 4);
+  }
+  ctx.globalAlpha = 1;
+}
+
+const parts = [];
+function nova() {
+  const b = BORDA[Math.random() * BORDA.length | 0];
+  const off = Math.random() * 6;
+  const v = 5 + Math.random() * 14;
+  parts.push({
+    x: b.x + b.nx*off, y: b.y + b.ny*off,
+    vx: b.nx * v, vy: b.ny * v - (4 + Math.random() * 12),    // sobem levemente, como poeira de luz
+    t: 0, vida: 1.6 + Math.random() * 1.8,
+    r: 2.2 + Math.random() * 3, estrela: Math.random() < .35,
+    cor: CORES[Math.random() * CORES.length | 0],
+    fase: Math.random() * 6.28, vel: 4 + Math.random() * 5,
+  });
+}
+function brilho(x, y, r, cor, a) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${cor},${a})`); g.addColorStop(.35, `rgba(${cor},${a * .45})`); g.addColorStop(1, `rgba(${cor},0)`);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+}
+function estrela(x, y, r, cor, a) {      // pequena estrela de 4 pontas, como as do céu do trenó
+  ctx.fillStyle = `rgba(${cor},${a})`; ctx.beginPath();
+  for (let i = 0; i < 8; i++) { const ang = i * Math.PI / 4 - Math.PI / 2, rr = i % 2 ? r * .28 : r * 1.9; ctx.lineTo(x + Math.cos(ang) * rr, y + Math.sin(ang) * rr); }
+  ctx.closePath(); ctx.fill();
+}
+
+let ultimo = performance.now(), acumulo = 0;
+function quadro(agora) {
+  requestAnimationFrame(quadro);
+  const dt = Math.min((agora - ultimo) / 1000, .05); ultimo = agora;
+  if (card.classList.contains("open") || document.hidden) return;
+  const t = agora / 1000;
+  ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(esc,0,0,esc,0,0); ctx.globalCompositeOperation = "lighter";
+
+  // luzes da árvore: cada grupo pulsa defasado, então acendem de forma alternada.
+  // Atrás de cada luz acesa vai uma sombra verde-escura, que aumenta o contraste e destaca o brilho.
+  const luz = LUZES.map(([x,y], i) => ({ x, y, a: Math.pow(.5 + .5 * Math.cos((t / CICLO - (i % GRUPOS) / GRUPOS) * 6.2832), 1.6) }));
+  ctx.globalCompositeOperation = "source-over";
+  luz.forEach(l => brilho(l.x, l.y, 30, "5,22,12", .35 + .45 * l.a));
+  ctx.globalCompositeOperation = "lighter";
+  luz.forEach(l => {
+    brilho(l.x, l.y, 30, "255,205,110", .16 + .6 * l.a);
+    brilho(l.x, l.y, 11, "255,244,205", .35 + .65 * l.a);
+  });
+
+  ctx.globalCompositeOperation = "source-over";
+  desenhaTrilhas(t, dt);
+
+  // partículas de luz (mistura normal: o fundo é papel claro, então "lighter" não apareceria)
+  ctx.globalCompositeOperation = "source-over";
+  acumulo += dt * (MAX_PARTICULAS / 2.4);
+  while (acumulo >= 1 && parts.length < MAX_PARTICULAS) { nova(); acumulo--; }
+  acumulo = Math.min(acumulo, 1);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.t += dt;
+    if (p.t >= p.vida) { parts.splice(i, 1); continue; }
+    p.x += (p.vx + Math.sin(t * 1.3 + p.fase) * 3) * dt; p.y += p.vy * dt;
+    const k = p.t / p.vida, env = Math.sin(Math.PI * k);
+    const pisca = .65 + .35 * Math.sin(t * p.vel + p.fase), a = env * pisca;
+    brilho(p.x, p.y, p.r * 4.5, p.cor, .6 * a);
+    if (p.estrela) estrela(p.x, p.y, p.r, p.cor, .95 * a); else { brilho(p.x, p.y, p.r * 1.5, p.cor, .95 * a); brilho(p.x, p.y, p.r * .7, "255,246,205", a); }
+  }
+}
+if (reduzido) { card.classList.add("reduzido"); } else { requestAnimationFrame(quadro); }
+
+/* ===== NEVE: flocos pequenos e lentos em todo o cartão (continua com a mensagem aberta) ===== */
+const FLOCOS = 110;          // quantidade
+const VENTO  = 6;            // deriva lateral média (px/s no espaço 1920x1080)
+const cn = $("neve"), nx = cn.getContext("2d");
+function ajustarNeve() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), w = card.clientWidth;
+  cn.width = Math.round(w * dpr); cn.height = Math.round(w * 9 / 16 * dpr);
+}
+new ResizeObserver(ajustarNeve).observe(card); ajustarNeve();
+
+function flocoNovo(inicio) {
+  const prof = Math.random();                       // 0 = longe (pequeno, lento) ... 1 = perto (maior, mais rápido)
+  return {
+    x: Math.random() * 1920, y: inicio ? Math.random() * 1080 : -10 - Math.random() * 40,
+    r: 1.7 + prof * 2.8,
+    v: 20 + prof * 38 + Math.random() * 8,
+    amp: 8 + Math.random() * 22, per: 4 + Math.random() * 5, fase: Math.random() * 6.28,
+    a: .55 + prof * .35,
+  };
+}
+const neveLista = Array.from({ length: FLOCOS }, () => flocoNovo(true));
+
+let ultNeve = performance.now();
+function quadroNeve(agora) {
+  requestAnimationFrame(quadroNeve);
+  const dt = Math.min((agora - ultNeve) / 1000, .05); ultNeve = agora;
+  if (document.hidden) return;
+  const t = agora / 1000, e = cn.width / 1920;
+  nx.setTransform(1,0,0,1,0,0); nx.clearRect(0, 0, cn.width, cn.height);
+  nx.setTransform(e,0,0,e,0,0);
+  const rajada = Math.sin(t / 7) * 5;               // vento que vai e vem bem de leve
+  for (const f of neveLista) {
+    f.y += f.v * dt;
+    f.x += (VENTO + rajada) * (.4 + f.r / 4) * dt;
+    const px = f.x + Math.sin(t * 6.2832 / f.per + f.fase) * f.amp;
+    if (f.y > 1090 || px > 1960) { Object.assign(f, flocoNovo(false)); if (Math.random() < .5) f.x = Math.random() * 1920; continue; }
+    if (px < -40) { f.x += 1960; continue; }
+    const R = f.r * 2.4, g = nx.createRadialGradient(px, f.y, 0, px, f.y, R);
+    g.addColorStop(0,   `rgba(255,255,255,${f.a})`);
+    g.addColorStop(.3,  `rgba(238,245,252,${f.a * .95})`);
+    g.addColorStop(.65, `rgba(184,204,226,${f.a * .5})`);   // sombra azul-acinzentada suave, como as nuvens aquareladas
+    g.addColorStop(1,   "rgba(170,192,215,0)");
+    nx.fillStyle = g; nx.beginPath(); nx.arc(px, f.y, R, 0, 6.2832); nx.fill();
+  }
+}
+if (!reduzido) requestAnimationFrame(quadroNeve);
+
+/* ===== MÚSICA DE FUNDO =====
+   Para usar sua própria música, coloque o arquivo em assets/ e escreva o caminho em MUSICA_ARQUIVO (ex.: "assets/musica.mp3").
+   Deixando vazio, toca "Noite Feliz" (domínio público), sintetizada aqui mesmo em timbre de caixinha de música. Os navegadores só liberam som depois de um clique/toque:
+   a música começa no primeiro clique em qualquer lugar do cartão, e o botão no canto liga/desliga. */
+const MUSICA_ARQUIVO = "";                              // "" = usar a melodia embutida
+const E8 = .36;                                         // duração de uma colcheia (s); menor = mais rápido
+const N = { C4:261.63, D4:293.66, E4:329.63, F4:349.23, G4:392, A4:440, B4:493.88, C5:523.25, D5:587.33, E5:659.25, F5:698.46 };
+const COMPASSOS = [                                     // [nota, duração em colcheias]; 6 colcheias por compasso (6/8)
+  [["G4",3],["A4",1],["G4",2]], [["E4",6]], [["G4",3],["A4",1],["G4",2]], [["E4",6]],
+  [["D5",4],["D5",2]], [["B4",6]], [["C5",4],["C5",2]], [["G4",6]],
+  [["A4",4],["A4",2]], [["C5",3],["B4",1],["A4",2]], [["G4",3],["A4",1],["G4",2]], [["E4",6]],
+  [["A4",4],["A4",2]], [["C5",3],["B4",1],["A4",2]], [["G4",3],["A4",1],["G4",2]], [["E4",6]],
+  [["D5",4],["D5",2]], [["F5",3],["D5",1],["B4",2]], [["C5",6]], [["E5",6]],
+  [["C5",3],["G4",1],["E4",2]], [["G4",3],["F4",1],["D4",2]], [["C4",6]],
+];
+const ACORDES = "G G G G G G C C D D G G D D G G G G C C C G C".split(" ");
+const BAIXO = { G:98, C:130.81, D:73.42 };
+const ARPEJO = { G:[196,246.94,293.66], C:[196,261.63,329.63], D:[220,293.66,369.99] };
+const PAUSA_FINAL = 3;                                  // silêncio antes de repetir (s)
+
+const EVENTOS = [];
+COMPASSOS.forEach((comp, b) => {
+  let pos = b * 6;
+  comp.forEach(([nome, dur]) => { EVENTOS.push({ t: pos * E8, f: N[nome], dur: dur * E8, tipo: "mel" }); pos += dur; });
+  const ac = ACORDES[b];
+  EVENTOS.push({ t: b * 6 * E8, f: BAIXO[ac], dur: 6 * E8, tipo: "baixo" });
+  [2, 3, 4, 5].forEach((i, n) => EVENTOS.push({ t: (b * 6 + i) * E8, f: ARPEJO[ac][n % 3] * (n === 3 ? 2 : 1), dur: 2 * E8, tipo: "arp" }));
+});
+EVENTOS.sort((a, b) => a.t - b.t);
+const DURACAO = COMPASSOS.length * 6 * E8 + PAUSA_FINAL;
+
+function tom(ctx, dest, ev, t0) {                       // caixinha de música: seno + harmônico agudo com decaimento rápido
+  const par = ev.tipo === "mel" ? [[1, .5, 1.9], [3, .12, .5], [5.4, .04, .25]] : ev.tipo === "baixo" ? [[1, .22, 2.4]] : [[1, .1, 1.2], [3, .02, .4]];
+  par.forEach(([m, g, dec]) => {
+    const o = ctx.createOscillator(), v = ctx.createGain();
+    o.type = "sine"; o.frequency.value = ev.f * m;
+    v.gain.setValueAtTime(0, t0); v.gain.linearRampToValueAtTime(g, t0 + .008);
+    v.gain.exponentialRampToValueAtTime(.0001, t0 + dec);
+    o.connect(v); v.connect(dest); o.start(t0); o.stop(t0 + dec + .05);
+  });
+}
+function montaSaida(ctx) {                              // volume geral + reverb suave
+  const mestre = ctx.createGain(); mestre.gain.value = 0;
+  const seco = ctx.createGain(), umido = ctx.createGain(); seco.gain.value = .8; umido.gain.value = .5;
+  const ir = ctx.createBuffer(2, ctx.sampleRate * 2.4, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.6); }
+  const rev = ctx.createConvolver(); rev.buffer = ir;
+  const entrada = ctx.createGain(); entrada.connect(seco); entrada.connect(rev); rev.connect(umido);
+  seco.connect(mestre); umido.connect(mestre); mestre.connect(ctx.destination);
+  return { entrada, mestre };
+}
+
+const btnMusica = $("musica");
+let ligado = false, decidiu = false, arquivo = null, usaArquivo = !!MUSICA_ARQUIVO, ac = null, saida = null, timer = null, proximo = 0, idx = 0, ciclo0 = 0;
+
+function agendar() {
+  while (true) {
+    const ev = EVENTOS[idx], quando = ciclo0 + ev.t;
+    if (quando > ac.currentTime + 1.2) break;
+    if (quando > ac.currentTime - .05) tom(ac, saida.entrada, ev, Math.max(quando, ac.currentTime));
+    if (++idx >= EVENTOS.length) { idx = 0; ciclo0 += DURACAO; }
+  }
+}
+function ligarSintese() {
+  if (!ac) {
+    ac = new (window.AudioContext || window.webkitAudioContext)(); saida = montaSaida(ac);
+  }
+  ac.resume(); ciclo0 = ac.currentTime + .15; idx = 0;
+  saida.mestre.gain.cancelScheduledValues(ac.currentTime);
+  saida.mestre.gain.setValueAtTime(saida.mestre.gain.value, ac.currentTime);
+  saida.mestre.gain.linearRampToValueAtTime(.55, ac.currentTime + 1.5);   // entrada suave
+  clearInterval(timer); timer = setInterval(agendar, 200); agendar();
+}
+function pararSintese() {
+  if (!ac) return;
+  saida.mestre.gain.cancelScheduledValues(ac.currentTime);
+  saida.mestre.gain.setValueAtTime(saida.mestre.gain.value, ac.currentTime);
+  saida.mestre.gain.linearRampToValueAtTime(0, ac.currentTime + .6);
+  clearInterval(timer); setTimeout(() => { if (!ligado) ac.suspend(); }, 800);
+}
+function mostra(on) {
+  btnMusica.setAttribute("aria-pressed", on); btnMusica.setAttribute("aria-label", on ? "Desligar música" : "Ligar música");
+  btnMusica.classList.remove("dica");
+}
+function ligarMusica() {
+  ligado = true; mostra(true);
+  if (usaArquivo) {
+    if (!arquivo) {
+      arquivo = new Audio(MUSICA_ARQUIVO); arquivo.loop = true; arquivo.volume = .5;
+      arquivo.addEventListener("error", () => { usaArquivo = false; if (ligado) ligarSintese(); });
+    }
+    arquivo.play().catch(() => { if (arquivo.error) { usaArquivo = false; if (ligado) ligarSintese(); } });
+  } else ligarSintese();
+}
+function desligarMusica() {
+  ligado = false; mostra(false);
+  if (arquivo) arquivo.pause();
+  pararSintese();
+}
+btnMusica.addEventListener("click", e => { e.stopPropagation(); decidiu = true; ligado ? desligarMusica() : ligarMusica(); });
+["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, e => {
+  if (decidiu || btnMusica.contains(e.target)) return;
+  decidiu = true; ligarMusica();                        // primeiro toque em qualquer lugar liga a música
+}, { capture: true }));
+document.addEventListener("visibilitychange", () => {
+  if (!ligado) return;
+  if (document.hidden) { if (arquivo) arquivo.pause(); if (ac) ac.suspend(); }
+  else if (usaArquivo && arquivo && !arquivo.error) arquivo.play().catch(() => {}); else if (ac) { ac.resume(); }
+});
+</script>
+</body>
+</html>
